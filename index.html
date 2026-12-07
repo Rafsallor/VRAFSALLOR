@@ -2836,9 +2836,9 @@ renderer.outputColorSpace=THREE.SRGBColorSpace; renderer.localClippingEnabled=tr
 /* VR: calidad inicial (baja en el navegador de Meta Quest, o ?q=alta|baja) */
 const IS_QUEST=/OculusBrowser|Quest/i.test(navigator.userAgent);
 let QUAL=(new URLSearchParams(location.search).get('q'))||(()=>{try{return localStorage.getItem('hlx_vrq');}catch(_){return null;}})()||(IS_QUEST?'baja':'alta');
-if(QUAL!=='alta') QUAL='baja';
-if(QUAL==='baja'){ renderer.shadowMap.type=THREE.PCFShadowMap; renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5)); }
-renderer.xr.enabled=true; renderer.xr.setReferenceSpaceType('local-floor'); renderer.xr.setFramebufferScaleFactor(QUAL==='baja'?0.9:1.0);
+if(QUAL!=='alta'&&QUAL!=='minima') QUAL='baja';
+if(QUAL!=='alta'){ renderer.shadowMap.type=THREE.PCFShadowMap; renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5)); }
+renderer.xr.enabled=true; renderer.xr.setReferenceSpaceType('local-floor'); /* framebuffer y foveación: ver Q_CFG en vrperf.js (se aplican al entrar en VR) */
 const labelR=new CSS2DRenderer({element:$('labels')});
 const scene=new THREE.Scene();
 const SKY_D=new THREE.Color('#cfe0ea'), SKY_N=new THREE.Color('#0b1220');
@@ -3139,10 +3139,10 @@ function tick(){
   }
   if(frame%30===0) for(const u of notes) u();
   scene.updateMatrixWorld();
-  updatePool();
+  if(!XR||frame%3===0) updatePool(); /* VR: las luces son fijas, basta cada 3 fotogramas */
   lastCam.copy(camera.position);
-  if(shadowDirty>0){ shadowDirty--; if(XR) renderer.shadowMap.needsUpdate=true; else shadowPass(); }
-  if(XR){ xrFrame(); renderer.render(scene,camera); return; }
+  if(shadowDirty>0){ shadowDirty--; if(XR){ if(shadowDirty%12===0) renderer.shadowMap.needsUpdate=true; } else shadowPass(); } /* VR: como mucho 1 sombra cada 12 fotogramas */
+  if(XR){ xrFrame(); perfPre(); renderer.render(scene,camera); perfPost(); return; }
   edFrame(); compass();
   const w=innerWidth,h=innerHeight;
   if(!compare){ renderer.setScissorTest(false); renderer.setViewport(0,0,w,h); renderer.render(scene,camera); }
@@ -3567,16 +3567,18 @@ const _cp=new THREE.Vector3(), _cd=new THREE.Vector3(), _n=new THREE.Vector3(), 
 
 /* --- calidad --- */
 function setQuality(q,init){
-  QUAL=q==='alta'?'alta':'baja';
-  const np=QUAL==='baja'?5:NP, ns=QUAL==='baja'?1:NS;
-  poolP.forEach((l,i)=>l.visible=i<np); poolS.forEach((l,i)=>l.visible=i<ns);
-  const ms=QUAL==='baja'?2048:4096;
-  if(sun.shadow.mapSize.x!==ms){ sun.shadow.mapSize.set(ms,ms); if(sun.shadow.map){ sun.shadow.map.dispose(); sun.shadow.map=null; } }
-  try{ renderer.xr.setFoveation(QUAL==='baja'?1:0.5); }catch(_){}
+  QUAL=Q_CFG[q]?q:'baja'; const C=Q_CFG[QUAL];
+  poolP.forEach((l,i)=>l.visible=i<C.np); poolS.forEach((l,i)=>l.visible=i<C.ns);
+  sun.castShadow=C.shadow>0;
+  if(C.shadow&&sun.shadow.mapSize.x!==C.shadow){ sun.shadow.mapSize.set(C.shadow,C.shadow); if(sun.shadow.map){ sun.shadow.map.dispose(); sun.shadow.map=null; } }
+  try{ renderer.xr.setFoveation(C.fov); }catch(_){}
+  if(!renderer.xr.isPresenting) try{ renderer.xr.setFramebufferScaleFactor(C.fb); }catch(_){}
   if(!init) try{ localStorage.setItem('hlx_vrq',QUAL); }catch(_){}
-  const b=$('vrQ'); if(b) b.textContent='Calidad: '+(QUAL==='baja'?'Quest (ligera)':'alta');
+  const b=$('vrQ'); if(b) b.textContent='Calidad: '+C.name;
+  if(!init) perfRebake();
   dirty(); VR.hudTxt='';
 }
+function nextQuality(){ return Q_ORDER[(Q_ORDER.indexOf(QUAL)+1)%Q_ORDER.length]; }
 
 /* --- colocar la cabeza en walk.x/z mirando a walk.yaw --- */
 function xrPlace(){
@@ -3606,19 +3608,23 @@ const tpRing=new THREE.Mesh(new THREE.RingGeometry(.18,.24,40).rotateX(-Math.PI/
 tpRing.visible=false; tpRing.renderOrder=999; scene.add(tpRing);
 
 /* panel de muñeca con la estancia y la ayuda */
-const hudCv=document.createElement('canvas'); hudCv.width=512; hudCv.height=256;
+const hudCv=document.createElement('canvas'); hudCv.width=768; hudCv.height=320;
 const hudTex=new THREE.CanvasTexture(hudCv); hudTex.colorSpace=THREE.SRGBColorSpace;
-const hudMesh=new THREE.Mesh(new THREE.PlaneGeometry(.17,.085),new THREE.MeshBasicMaterial({map:hudTex,transparent:true,depthTest:false}));
+const hudMesh=new THREE.Mesh(new THREE.PlaneGeometry(.22,.0917),new THREE.MeshBasicMaterial({map:hudTex,transparent:true,depthTest:false}));
 hudMesh.renderOrder=1000; hudMesh.position.set(0,.075,-.02); hudMesh.rotation.x=-0.6;
 function drawHud(){
-  const t=(active?active.name:'')+'|'+QUAL+'|'+night; if(t===VR.hudTxt) return; VR.hudTxt=t;
-  const g=hudCv.getContext('2d'); g.clearRect(0,0,512,256);
-  g.fillStyle='rgba(30,29,27,.86)'; g.beginPath(); g.roundRect(4,4,504,248,28); g.fill();
+  const t=(active?active.name:'')+'|'+QUAL+'|'+night+'|'+PERF.st.on; if(t===VR.hudTxt) return; VR.hudTxt=t;
+  const g=hudCv.getContext('2d'); g.clearRect(0,0,768,320);
+  g.fillStyle='rgba(30,29,27,.86)'; g.beginPath(); g.roundRect(4,4,760,312,28); g.fill();
   g.fillStyle='#efeae2'; g.font='600 40px sans-serif'; g.fillText(active?active.name:'Casa Hogarlux',28,64);
-  g.fillStyle='#d6a878'; g.font='26px sans-serif'; g.fillText((night?'Noche':'Día')+' · calidad '+(QUAL==='baja'?'ligera':'alta'),28,104);
-  g.fillStyle='#bdb6aa'; g.font='24px sans-serif';
+  g.fillStyle='#d6a878'; g.font='26px sans-serif'; g.fillText((night?'Noche':'Día')+' · calidad '+Q_CFG[QUAL].name,28,100);
+  if(PERF.st.on){ const S=PERF.st, ok=S.fps>=68&&S.slowS<3;
+    g.fillStyle=ok?'#9be39b':(S.fps>=55?'#f2d06b':'#ff8a7a'); g.font='600 30px sans-serif'; g.fillText(statsLine(),28,140);
+    g.fillStyle='#bdb6aa'; g.font='21px sans-serif'; g.fillText(statsLine2(),28,174); g.fillText('Stick izq: andar · dcho: girar / saltar',28,250);
+    g.font='20px sans-serif'; g.fillText('A/B estancia · X noche · Y calidad · clic stick izq: medidor',28,290); }
+  else { g.fillStyle='#bdb6aa'; g.font='24px sans-serif';
   ['Stick izq: andar · gatillo izq: rápido','Stick dcho: girar · adelante: saltar','A/B: estancia sig./ant. · X: noche · Y: calidad']
-    .forEach((s,i)=>g.fillText(s,28,152+i*36));
+    .forEach((s,i)=>g.fillText(s,28,146+i*36)); }
   hudTex.needsUpdate=true;
 }
 
@@ -3631,8 +3637,9 @@ function initXR(){
     c.addEventListener('disconnected',()=>{ const hd=c.userData.hand; if(hd&&VR.ctrl[hd]&&VR.ctrl[hd].c===c) delete VR.ctrl[hd]; });
   }
   renderer.xr.addEventListener('sessionstart',()=>{ VR.session=renderer.xr.getSession(); $('panel').classList.add('off');
-    anim=null; if(mode!=='walk') setMode('walk'); vrShowAll(); VR.place=3; VR.hudTxt=''; dirty(30); });
-  renderer.xr.addEventListener('sessionend',()=>{ VR.session=null; tpLine.visible=tpRing.visible=false;
+    anim=null; if(mode!=='walk') setMode('walk'); vrShowAll(); VR.place=3; VR.hudTxt=''; perfStart(); dirty(2);
+    try{ const s=VR.session; if(s.updateTargetFrameRate&&s.supportedFrameRates&&[...s.supportedFrameRates].includes(72)) s.updateTargetFrameRate(72); }catch(_){} });
+  renderer.xr.addEventListener('sessionend',()=>{ VR.session=null; tpLine.visible=tpRing.visible=false; perfEnd();
     camera.getWorldPosition(_h); _e.setFromQuaternion(camera.getWorldQuaternion(_q),'YXZ');
     walk.x=_h.x; walk.z=_h.z; walk.yaw=_e.y; walk.pitch=0;
     rig.position.set(0,0,0); rig.rotation.set(0,0,0); rig.updateMatrixWorld(true);
@@ -3640,7 +3647,7 @@ function initXR(){
     resize(); setPanel(true); dirty(); });
 
   const btn=$('vrBtn'), qb=$('vrQ');
-  qb.onclick=()=>setQuality(QUAL==='baja'?'alta':'baja');
+  qb.onclick=()=>setQuality(nextQuality());
   const no=t=>{ btn.textContent=t; btn.disabled=true; };
   if(!('xr' in navigator)){ no(isSecureContext?'VR no disponible en este navegador':'VR necesita HTTPS'); return; }
   navigator.xr.isSessionSupported('immersive-vr').then(ok=>{
@@ -3649,7 +3656,9 @@ function initXR(){
     btn.onclick=async()=>{
       if(VR.session){ VR.session.end(); return; }
       try{ const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor','hand-tracking']});
-        s.addEventListener('end',()=>{ btn.textContent='Entrar en VR'; }); await renderer.xr.setSession(s); btn.textContent='Salir de VR'; }
+        s.addEventListener('end',()=>{ btn.textContent='Entrar en VR'; });
+        try{ renderer.xr.setFramebufferScaleFactor(Q_CFG[QUAL].fb); renderer.xr.setFoveation(Q_CFG[QUAL].fov); }catch(_){}
+        await renderer.xr.setSession(s); btn.textContent='Salir de VR'; }
       catch(e){ console.error(e); no('VR bloqueado: ábrelo en su propia pestaña'); setTimeout(()=>{btn.disabled=false;btn.textContent='Entrar en VR';},4000); }
     };
   }).catch(()=>no('VR bloqueado en este marco'));
@@ -3722,13 +3731,201 @@ function xrStep(dt){
   /* botones */
   if(pressed('right',4)) cycleRoom(1);
   if(pressed('right',5)) cycleRoom(-1);
-  if(pressed('left',4)) setNight(!night);
-  if(pressed('left',5)) setQuality(QUAL==='baja'?'alta':'baja');
+  if(pressed('left',4)){ setNight(!night); perfRebake(); }
+  if(pressed('left',5)) setQuality(nextQuality());
+  if(pressed('left',3)){ PERF.st.on=!PERF.st.on; VR.hudTxt=''; }
   /* planta y estancia activa */
   if(!FL.sotano.visible||!FL.pa.visible||!FL.ext.visible) setFloor(floorMode);
   const r=roomAt(walk.x,walk.z,walk.feet)||ROOMS.find(q=>q.id==='ext'); if(r && r!==active){ setActive(r,false); viewLabel=''; }
 }
 function xrFrame(){ drawHud(); }
+
+/* ====================================================================
+   RENDIMIENTO EN VR (Quest 3)
+   - Fusión de geometría: al entrar en VR, todas las mallas estáticas de cada estancia se
+     funden en una malla por material (de ~3000 objetos a unos cientos de draw calls).
+     Los originales siguen ahí para colisiones y teletransporte, pero en la capa 30 (no se dibujan).
+   - Lo que se mueve (ventiladores, puertas animándose) se detecta comparando matrices y no se funde.
+   - Culling por planta: solo se dibujan la planta donde estás, el exterior y lo que se ve por
+     la escalera. Las sombras se recalculan con toda la casa visible.
+   - Calidad 'baja' y 'minima': materiales Lambert (sin especular), menos luces; 'minima' sin sombras.
+   - Sin transmisión de vidrio en VR (obligaba a dibujar la escena dos veces por ojo).
+   - Medidor: FPS, peor fotograma, tirones, draw calls y triángulos en el panel de la muñeca.
+   ==================================================================== */
+const Q_CFG={
+  alta:  {np:14, ns:3, shadow:4096, lambert:false, fov:0.5, fb:1.0,  name:'alta'},
+  baja:  {np:4,  ns:1, shadow:1024, lambert:true,  fov:1,   fb:0.85, name:'ligera'},
+  minima:{np:2,  ns:0, shadow:0,    lambert:true,  fov:1,   fb:0.7,  name:'mínima'}
+};
+const Q_ORDER=['alta','baja','minima'];
+const LAYER_HIDE=30; ray.layers.enable(LAYER_HIDE); /* las colisiones siguen viendo los originales */
+const PERF={baked:false, conts:{}, orig:[], dyn:new Set(), snap:null, phase:0, lam:new Map(), trans:[],
+  cullT:0, bakeMs:0, nMerged:0, nSrc:0,
+  st:{on:true, n:0, acc:0, worst:0, slow:0, fps:0, worstMs:0, slowS:0, calls:0, tris:0, t:0, txt:''}};
+
+/* --- material barato equivalente --- */
+function lamOf(m){
+  if(!Q_CFG[QUAL].lambert || !m.isMeshStandardMaterial) return m;
+  let l=PERF.lam.get(m); if(!l){ l=new THREE.MeshLambertMaterial(); PERF.lam.set(m,l); }
+  const k=1-0.6*(m.metalness||0);
+  l.color.copy(m.color).multiplyScalar(k); l.map=m.map; l.emissive.copy(m.emissive); l.emissiveIntensity=m.emissiveIntensity; l.emissiveMap=m.emissiveMap;
+  l.side=m.side; l.alphaTest=m.alphaTest; l.alphaMap=m.alphaMap; l.transparent=m.transparent; l.opacity=m.opacity; l.depthWrite=m.depthWrite;
+  l.polygonOffset=m.polygonOffset; l.polygonOffsetFactor=m.polygonOffsetFactor; l.polygonOffsetUnits=m.polygonOffsetUnits;
+  l.clippingPlanes=m.clippingPlanes; l.flatShading=m.flatShading; l.toneMapped=m.toneMapped; l.needsUpdate=true;
+  return l;
+}
+
+/* firma de material: dos materiales iguales (mismo color, textura, rugosidad…) se funden juntos */
+const _sigId=new WeakMap(); let _sigN=0;
+function texId(t){ if(!t) return 0; let i=_sigId.get(t); if(!i){ i=++_sigN; _sigId.set(t,i); } return i; }
+/* color liso sin emisión ni texturas: se funde con otros colores usando color por vértice */
+function plainVC(m){ return m.isMeshStandardMaterial && !m.map && !m.emissiveMap && !m.alphaMap && !m.alphaTest && !m.normalMap && !m.bumpMap && !m.roughnessMap && !m.metalnessMap
+  && !m.isMeshPhysicalMaterial && (m.emissiveIntensity===0||m.emissive.getHex()===0) && !(m.clippingPlanes&&m.clippingPlanes.length); }
+const r1=v=>Math.round((v||0)*10)/10;
+function vcKey(m){ return Q_CFG[QUAL].lambert ? 'VC|'+m.side+'|'+(m.flatShading?1:0) : 'VC|'+m.side+'|'+(m.flatShading?1:0)+'|'+r1(m.roughness)+'|'+r1(m.metalness)+'|'+texId(m.envMap)+'|'+r1(m.envMapIntensity); }
+const _vcMats=new Map();
+function vcMat(m){ const k=vcKey(m); let x=_vcMats.get(k); if(x) return x;
+  x=Q_CFG[QUAL].lambert ? new THREE.MeshLambertMaterial({vertexColors:true,side:m.side,flatShading:m.flatShading})
+    : new THREE.MeshStandardMaterial({vertexColors:true,side:m.side,flatShading:m.flatShading,roughness:r1(m.roughness),metalness:r1(m.metalness),envMap:m.envMap,envMapIntensity:m.envMapIntensity});
+  _vcMats.set(k,x); return x; }
+function matSig(m){
+  if(plainVC(m)) return vcKey(m);
+  const L=Q_CFG[QUAL].lambert, f=v=>(v===undefined||v===null)?'':typeof v==='number'?v.toFixed(3):v;
+  const base=[m.type,m.color&&m.color.getHexString(),texId(m.map),m.emissive&&m.emissive.getHexString(),f(m.emissiveIntensity),texId(m.emissiveMap),
+    m.side,f(m.alphaTest),texId(m.alphaMap),m.flatShading?1:0,m.polygonOffset?f(m.polygonOffsetFactor)+'/'+f(m.polygonOffsetUnits):'',
+    m.clippingPlanes&&m.clippingPlanes.length?m.uuid:'', m.toneMapped?1:0, m.depthWrite?1:0, f(m.metalness)];
+  if(!L) base.push(f(m.roughness),texId(m.normalMap),texId(m.bumpMap),f(m.bumpScale),texId(m.roughnessMap),texId(m.metalnessMap),texId(m.envMap),f(m.envMapIntensity),
+    f(m.clearcoat),f(m.sheen),f(m.ior),f(m.specularIntensity),m.isMeshPhysicalMaterial?m.uuid:'');
+  return base.join(',');
+}
+/* --- ¿se puede fundir? --- */
+const _baseOBR=THREE.Object3D.prototype.onBeforeRender;
+function bakeable(o){
+  if(!o.isMesh||o.isInstancedMesh||o.isSkinnedMesh||Array.isArray(o.material)) return false;
+  const m=o.material, g=o.geometry; if(!m||!g||!g.attributes.position||!g.attributes.normal) return false;
+  if(m.transparent||m.transmission>0||m.vertexColors||m.aoMap||m.lightMap||m.isShaderMaterial) return false;
+  if(g.morphAttributes&&Object.keys(g.morphAttributes).length) return false;
+  if(g.drawRange.start!==0||g.drawRange.count!==Infinity) return false;
+  if(o.renderOrder!==0||o.onBeforeRender!==_baseOBR||o.userData.vrKeep) return false;
+  if(o.layers.mask!==1) return false;
+  return !PERF.dyn.has(o);
+}
+function eachVisibleMesh(root,fn){ const v=o=>{ if(!o.visible) return; if(o.isMesh) fn(o); for(const c of o.children) v(c); }; v(root); }
+
+/* --- fundir --- */
+const _nm=new THREE.Matrix3(), _p3=new THREE.Vector3();
+function vrBake(){
+  vrUnbake(); const t0=performance.now();
+  scene.updateMatrixWorld(true);
+  const buckets=new Map();
+  for(const r of ROOMS){ if(!chainVisible(r.group)) continue;
+    eachVisibleMesh(r.group,o=>{ if(!bakeable(o)) return;
+      const g=o.geometry; if(!g.boundingSphere) g.computeBoundingSphere();
+      _p3.copy(g.boundingSphere.center).applyMatrix4(o.matrixWorld);
+      const cell=r.id==='ext'?Math.floor(_p3.x/7)+','+Math.floor(_p3.z/7):''; /* trocea el exterior para que el frustum culling siga sirviendo */
+      const key=r.id+'|'+cell+'|'+matSig(o.material)+'|'+(o.castShadow?1:0)+(o.receiveShadow?1:0);
+      let b=buckets.get(key); if(!b){ b={r,mat:o.material,vc:plainVC(o.material),cast:o.castShadow,recv:o.receiveShadow,list:[],nv:0,ni:0}; buckets.set(key,b); }
+      b.list.push(o); b.nv+=g.attributes.position.count; b.ni+=g.index?g.index.count:g.attributes.position.count; });
+  }
+  let nSrc=0;
+  for(const b of buckets.values()){
+    const pos=new Float32Array(b.nv*3), nor=new Float32Array(b.nv*3), uv=new Float32Array(b.nv*2), col=b.vc?new Float32Array(b.nv*3):null;
+    const idx=b.nv>65535?new Uint32Array(b.ni):new Uint16Array(b.ni); let vo=0, io=0;
+    for(const o of b.list){ const g=o.geometry, P=g.attributes.position, N=g.attributes.normal, U=g.attributes.uv, I=g.index, mw=o.matrixWorld;
+      _nm.getNormalMatrix(mw); const e=mw.elements, n=_nm.elements, flip=mw.determinant()<0;
+      if(col){ const m=o.material, k=Q_CFG[QUAL].lambert?1-0.6*(m.metalness||0):1; for(let i=0;i<P.count;i++){ const j=(vo+i)*3; col[j]=m.color.r*k; col[j+1]=m.color.g*k; col[j+2]=m.color.b*k; } }
+      for(let i=0;i<P.count;i++){ const x=P.getX(i),y=P.getY(i),z=P.getZ(i), j=(vo+i)*3;
+        pos[j]=e[0]*x+e[4]*y+e[8]*z+e[12]; pos[j+1]=e[1]*x+e[5]*y+e[9]*z+e[13]; pos[j+2]=e[2]*x+e[6]*y+e[10]*z+e[14];
+        const a=N.getX(i),bb=N.getY(i),c=N.getZ(i); let nx=n[0]*a+n[3]*bb+n[6]*c, ny=n[1]*a+n[4]*bb+n[7]*c, nz=n[2]*a+n[5]*bb+n[8]*c;
+        const L=Math.hypot(nx,ny,nz)||1; nor[j]=nx/L; nor[j+1]=ny/L; nor[j+2]=nz/L;
+        if(U){ uv[(vo+i)*2]=U.getX(i); uv[(vo+i)*2+1]=U.getY(i); } }
+      const cnt=I?I.count:P.count;
+      for(let t=0;t<cnt;t+=3){ let a=I?I.getX(t):t, bb=I?I.getX(t+1):t+1, c=I?I.getX(t+2):t+2; if(flip){ const s=bb; bb=c; c=s; }
+        idx[io++]=a+vo; idx[io++]=bb+vo; idx[io++]=c+vo; }
+      vo+=P.count;
+      PERF.orig.push([o,o.layers.mask,o.matrixAutoUpdate]); o.layers.set(LAYER_HIDE); o.matrixAutoUpdate=false; nSrc++;
+    }
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.BufferAttribute(pos,3)); geo.setAttribute('normal',new THREE.BufferAttribute(nor,3)); if(!b.vc) geo.setAttribute('uv',new THREE.BufferAttribute(uv,2)); else geo.setAttribute('color',new THREE.BufferAttribute(col,3));
+    geo.setIndex(new THREE.BufferAttribute(idx,1)); geo.computeBoundingSphere(); geo.computeBoundingBox();
+    const mesh=new THREE.Mesh(geo,b.vc?vcMat(b.mat):lamOf(b.mat)); mesh.userData.src=b.mat; mesh.userData.noCollide=true; mesh.userData.vrBake=true;
+    mesh.castShadow=b.cast; mesh.receiveShadow=b.recv; mesh.matrixAutoUpdate=false; mesh.updateMatrixWorld(true);
+    let c=PERF.conts[b.r.id]; if(!c){ c=new THREE.Group(); c.name='vrbake_'+b.r.id; c.userData.vrNoCollide=true; c.matrixAutoUpdate=false; FL[b.r.floor].add(c); PERF.conts[b.r.id]=c; }
+    c.add(mesh);
+  }
+  PERF.baked=true; PERF.nMerged=buckets.size; PERF.nSrc=nSrc; PERF.bakeMs=Math.round(performance.now()-t0);
+  /* los no fundibles también pasan a Lambert en calidad baja/mínima */
+  for(const r of ROOMS) eachVisibleMesh(r.group,o=>{ if(o.layers.mask===1&&!Array.isArray(o.material)&&o.material&&o.material.isMeshStandardMaterial&&!o.material.transparent&&Q_CFG[QUAL].lambert){ o.userData._mOrig=o.material; o.material=lamOf(o.material); PERF.orig.push([o,null,null]); } });
+  solidsT=0; PERF.cullT=0; dirty(2);
+  console.log('[vrperf] fundidas '+nSrc+' mallas en '+buckets.size+' en '+PERF.bakeMs+' ms');
+}
+function vrUnbake(){
+  for(const k in PERF.conts){ const c=PERF.conts[k]; for(const m of c.children) m.geometry.dispose(); c.parent&&c.parent.remove(c); }
+  PERF.conts={};
+  for(const [o,mask,mau] of PERF.orig){ if(mask===null){ if(o.userData._mOrig){ o.material=o.userData._mOrig; delete o.userData._mOrig; } continue; } o.layers.mask=mask; o.matrixAutoUpdate=mau; }
+  PERF.orig=[]; PERF.baked=false;
+}
+
+/* --- culling por planta / estancia --- */
+const STAIR={x0:7.0,x1:9.71,z0:6.81,z1:8.71}; /* hueco de escalera (coordenadas de parcela) */
+function distStair(x,z){ const dx=Math.max(STAIR.x0-x,0,x-STAIR.x1), dz=Math.max(STAIR.z0-z,0,z-STAIR.z1); return Math.hypot(dx,dz); }
+function vrCull(all){
+  if(!PERF.baked) return;
+  const F=active?active.floor:'ext', ds=distStair(walk.x,walk.z), nearStair=ds<1.2 || (active&&active.id==='recibidor');
+  for(const r of ROOMS){ const c=PERF.conts[r.id]; if(!c) continue; let on=true;
+    if(!all){
+      if(r.floor==='sotano') on=F==='sotano'||(F==='pb'&&nearStair);
+      else if(r.floor==='pa') on=F==='pa'||F==='ext'||(F==='pb'&&nearStair);
+      else if(r.floor==='pb') on=F==='pb'||F==='ext'||r.id==='struct_pb'||(r.id==='recibidor'&&(nearStair||F==='sotano'));
+      else on=true; /* exterior: siempre (ventanas, lucerna del sótano) */
+    }
+    c.visible=on; }
+}
+
+/* --- transmisión fuera en VR --- */
+function noTransmission(on){
+  if(on){ PERF.trans=[]; scene.traverse(o=>{ if(o.isMesh) for(const m of [].concat(o.material)) if(m&&m.transmission>0){ PERF.trans.push([m,m.transmission]); m.transmission=0; m.needsUpdate=true; } }); }
+  else { for(const [m,t] of PERF.trans){ m.transmission=t; m.needsUpdate=true; } PERF.trans=[]; }
+}
+
+/* --- ciclo de vida en la sesión --- */
+function perfStart(){ PERF.dyn=new Set(); PERF.snap=null; PERF.phase=1; noTransmission(true); resetStats(); }
+function perfEnd(){ vrUnbake(); noTransmission(false); PERF.phase=0; for(const k in FL) FL[k].visible=true; setFloor(floorMode); }
+function perfRebake(){ if(!renderer.xr.isPresenting) return; vrUnbake(); PERF.phase=3; PERF.wait=6; }
+/* fase 1: esperar a que se coloque la cabeza · fase 2: foto de matrices · 30 fotogramas después se funde lo que no se ha movido */
+function perfPhase(){
+  if(PERF.phase===1){ if(VR.place===0){ PERF.phase=2; PERF.wait=30; PERF.snap=new Map(); for(const r of ROOMS) eachVisibleMesh(r.group,o=>PERF.snap.set(o,o.matrixWorld.elements.slice())); } return; }
+  if(PERF.phase===2){ if(--PERF.wait>0) return;
+    for(const [o,e] of PERF.snap){ const f=o.matrixWorld.elements; for(let i=0;i<16;i++) if(Math.abs(f[i]-e[i])>1e-5){ PERF.dyn.add(o); break; } }
+    PERF.snap=null; vrBake(); PERF.phase=4; return; }
+  if(PERF.phase===3){ if(--PERF.wait>0) return; vrBake(); PERF.phase=4; }
+}
+
+/* --- medidor --- */
+function resetStats(){ Object.assign(PERF.st,{n:0,acc:0,worst:0,slow:0,t:0,fps:0,worstMs:0,slowS:0}); }
+let _lastT=0;
+function perfPre(){
+  perfPhase();
+  const now=performance.now(), dt=_lastT?now-_lastT:0; _lastT=now;
+  const S=PERF.st; if(dt>0&&dt<1000){ S.n++; S.acc+=dt; S.worst=Math.max(S.worst,dt); if(dt>20) S.slow++; }
+  if(S.acc>=1000){ S.fps=Math.round(S.n*1000/S.acc); S.worstMs=Math.round(S.worst); S.slowS=S.slow; S.n=0; S.acc=0; S.worst=0; S.slow=0; VR.hudTxt=''; }
+  /* sombras: en el fotograma que se recalculan, toda la casa proyecta */
+  const sh=renderer.shadowMap.needsUpdate;
+  if(sh) vrCull(true); else if(--PERF.cullT<=0){ vrCull(false); PERF.cullT=8; }
+  PERF._sh=sh;
+}
+function perfPost(){
+  const i=renderer.info.render; PERF.st.calls=i.calls; PERF.st.tris=i.triangles;
+  if(PERF._sh){ PERF.cullT=0; }
+}
+function statsLine(){
+  const S=PERF.st; if(!S.on) return '';
+  return S.fps+' fps · peor '+S.worstMs+' ms · tirones '+S.slowS+'/s · '+S.calls+' dc · '+Math.round(S.tris/1000)+'k tri';
+}
+function statsLine2(){
+  const s=renderer.xr.getSession&&renderer.xr.getSession(); const fr=s&&s.frameRate?Math.round(s.frameRate)+' Hz':'';
+  return 'fb '+Q_CFG[QUAL].fb+' · '+(PERF.baked?PERF.nSrc+'→'+PERF.nMerged+' mallas ('+PERF.bakeMs+' ms)':'sin fundir')+(fr?' · '+fr:'');
+}
 
 /* --- arranque --- */
 function start(){
@@ -3742,7 +3939,7 @@ function start(){
   setActive(E,false); const v=E.api.views.general||Object.values(E.api.views)[0];
   if(v){ camera.position.copy(add3(v.p,E.off)); orbit.target.copy(add3(v.t,E.off)); orbit.update(); viewLabel=v.label||''; }
   hud(); setQuality(QUAL,true); initXR(); renderer.setAnimationLoop(tick);
-  window.__app={THREE,vrShowAll,rig,setQuality,xrPlace,xrStep,cycleRoom,VR,ED,SIM,applySun,setEdit,select,resolveUnit,pick,measure,serialize,loadLayout,stepWalk,refreshSolids,ROOMS,goView:(id,k)=>goView(ROOMS.find(r=>r.id===id),k),setMode,setFloor,setNight,camera,walk,renderer,scene,setPanel};
+  window.__app={PERF,perfPre,perfPost,vrBake,vrUnbake,vrCull,perfStart,perfEnd,Q_CFG,FL,THREE,vrShowAll,rig,setQuality,xrPlace,xrStep,cycleRoom,VR,ED,SIM,applySun,setEdit,select,resolveUnit,pick,measure,serialize,loadLayout,stepWalk,refreshSolids,ROOMS,goView:(id,k)=>goView(ROOMS.find(r=>r.id===id),k),setMode,setFloor,setNight,camera,walk,renderer,scene,setPanel};
   window.__ready=true;
 }
 start();
