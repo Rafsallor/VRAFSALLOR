@@ -785,8 +785,9 @@ const P=(w,h)=>paperMat(w,h), PT=()=>M.paint;
 const floor=new THREE.Mesh(new THREE.PlaneGeometry(2.6,2.25),M.floor);floor.rotation.x=-Math.PI/2;floor.position.set(1.3,0,1.125);floor.receiveShadow=true;scene.add(floor);
 const fl2=new THREE.Mesh(new THREE.PlaneGeometry(2.7,0.95),M.stone);fl2.rotation.x=-Math.PI/2;fl2.position.set(3.95,0,0.475);fl2.receiveShadow=true;scene.add(fl2);
 box(2.7,0.02,0.35,M.stone,3.95,-0.01,2.075);
-box(2.0,0.02,0.95,M.dark,3.6,-1.2,1.425,scene,false); // hueco bajada sótano
-for(let i=0;i<6;i++)box(0.25,0.18,0.95,M.stone,2.75+i*0.25,-0.09-i*0.18,1.425); // escalera al sótano (estimado)
+// escalera al sótano (estimado, VR): 12 peldaños de 18 cm de huella y 16,7 cm de tabica hacia el este hasta la meseta a -2,17 (en sotano.js)
+for(let i=0;i<12;i++){const y=-(i+1)*3.0/18;box(0.18,0.06,0.95,M.stone,2.6+(i+0.5)*0.18,y-0.03,1.425);box(0.18,0.18,0.95,M.stone,2.6+(i+0.5)*0.18,y-0.15,1.425,scene,false);}
+box(0.04,0.9,0.95,M.stone,2.62,-0.45,1.425,scene,false); // testa del hueco
 const ceil=new THREE.Mesh(new THREE.PlaneGeometry(2.6,2.25),M.ceil);ceil.rotation.x=Math.PI/2;ceil.position.set(1.3,H,1.125);scene.add(ceil);
 
 
@@ -828,6 +829,7 @@ const g1=box(Math.hypot(2.0,8*r),0.9,0.012,M.glass,3.6,r+4*r+0.45,0.94,scene,fal
 // valla BabyDan configurable existente (posición según la foto, estimada)
 const gate=new THREE.Group();scene.add(gate);
 const GP=[[2.6,0.06],[2.18,0.42],[2.18,1.55],[2.6,1.86]],GH=0.72;
+gate.userData.vrNoCollide=true;
 for(let i=0;i<GP.length-1;i++){const [x0,z0]=GP[i],[x1,z1]=GP[i+1];const L=Math.hypot(x1-x0,z1-z0),a=Math.atan2(-(z1-z0),x1-x0);const seg=new THREE.Group();seg.position.set(x0,0,z0);seg.rotation.y=a;gate.add(seg);
  box(L,0.025,0.025,M.black,L/2,GH,0,seg);box(L,0.025,0.025,M.black,L/2,0.03,0,seg);
  for(let b=0.03;b<L;b+=0.062)box(0.016,GH,0.016,M.black,b,GH/2,0,seg);
@@ -1474,16 +1476,18 @@ const screens=[], panels=[], leds=[], pending=[]; let beamMesh;
   const w = M(C.white,{r:.9});
   wall(G.walls,'x',3.14,2.55,5.4,0.12,w);
   wall(G.walls,'z',2.55,3.14,5.4,0.12,w,[{a:3.2,b:3.95}]);
-  wall(G.walls,'x',4.12,2.55,5.4,0.12,w);
+  wall(G.walls,'x',4.12,2.55,5.4,0.12,w,[{a:4.8,b:5.4,h:H}]); // paso a la meseta (VR)
   wall(G.walls,'x',5.4,2.55,5.4,0.12,w,[{a:3.45,b:4.25}]);
   // peldaños (esquemático)
-  for(let i=0;i<10;i++){ const x0=2.7+i*0.26; bx(G.walls,x0,3.22,x0+0.26,4.05,0,0.15+i*0.15,M(0xC9C2B5,{r:.8})); }
+  // tramo inferior (estimado, VR): 4 peldaños hacia el oeste desde la meseta a 0,83 m (−2,17), que enlaza con el tramo del recibidor
+  { const st=M(0xC9C2B5,{r:.8}); for(let j=0;j<4;j++){ const x0=3.86+j*0.25; bx(G.walls,x0,3.2,x0+0.25,4.06,0,(j+1)*3.0/18,st); }
+    bx(G.walls,4.86,3.2,5.34,5.03,0,5*3.0/18,st); }
   door(G.walls,'z',2.55,3.2,1,0.75,-1,75,M(C.white,{r:.5}));
   bx(G.walls,4.25,5.43,5.05,5.47,0,2.05,CL(M(C.white,{r:.5}))); // corredera trastero
   // trastero: estantería y fregona
-  const sh2=M(C.steel,{r:.5,m:.6}); bx(G.furn,2.7,4.2,5.3,4.45,0.2,0.24,sh2); bx(G.furn,2.7,4.2,5.3,4.45,0.7,0.74,sh2); bx(G.furn,2.7,4.2,5.3,4.45,1.2,1.24,sh2);
-  const rr=rng(7); for(let i=0;i<9;i++){ const x=2.75+i*0.28; bx(G.furn,x,4.24,x+0.2,4.4,0.24,0.24+0.18+rr()*0.15,M([0x4A6B8A,0xC9B79C,0xE8E2D6][i%3],{r:.9})); }
-  cyl(G.furn,5.15,5.15,0.12,0,0.5,M(0x3a3d40,{r:.5})); cyl(G.furn,5.15,5.15,0.01,0.5,1.2,M(0x888,{r:.6}));
+  const sh2=M(C.steel,{r:.5,m:.6}); bx(G.furn,2.7,4.2,4.0,4.45,0.2,0.24,sh2); bx(G.furn,2.7,4.2,4.0,4.45,0.7,0.74,sh2);
+  const rr=rng(7); for(let i=0;i<4;i++){ const x=2.75+i*0.28; bx(G.furn,x,4.24,x+0.2,4.4,0.24,0.24+0.18+rr()*0.15,M([0x4A6B8A,0xC9B79C,0xE8E2D6][i%3],{r:.9})); }
+  cyl(G.furn,4.6,5.2,0.12,0,0.5,M(0x3a3d40,{r:.5}));
 })();
 
 /* ============ CINE Y JUEGOS ============ */
@@ -1736,6 +1740,7 @@ const labelObjs=[];
 /* ============ TECHO ============ */
 (function ceiling(){
   const sh=new THREE.Shape(POLY.map(([x,z])=>new THREE.Vector2(x,-z)));
+  { const h=new THREE.Path(); h.moveTo(2.61,-3.2); h.lineTo(5.39,-3.2); h.lineTo(5.39,-5.33); h.lineTo(2.61,-5.33); h.closePath(); sh.holes.push(h); } // hueco de escalera (VR)
   LUC.forEach(l=>{ const h=new THREE.Path(); h.moveTo(l.x0+0.08,-(l.z0+0.08)); h.lineTo(l.x1-0.08,-(l.z0+0.08)); h.lineTo(l.x1-0.08,-(l.z1-0.08)); h.lineTo(l.x0+0.08,-(l.z1-0.08)); h.closePath(); if(l.x0>0) sh.holes.push(h); });
   const geo=new THREE.ExtrudeGeometry(sh,{depth:0.12,bevelEnabled:false}); geo.rotateX(-Math.PI/2);
   const m=new THREE.Mesh(geo,M(C.white,{r:.95,side:THREE.DoubleSide})); m.position.y=H; m.castShadow=true; m.receiveShadow=true; G.ceiling.add(m);
@@ -2495,10 +2500,14 @@ function grp(parent,x,z,rot=0){const g=new THREE.Group();g.position.set(x,0,z);g
 function label(text,x,y,z,ex=false){const d=document.createElement('div');d.className='lbl'+(ex?' ex':'');d.textContent=text;const o=new CSS2DObject(d);o.position.set(x,y,z);labels.add(o);return o}
 
 /* ---------- context ---------- */
-B(base,-20,30,-12,40,-0.7,-0.36,mat.outside,false);
+/* VR: losas con el hueco de la escalera del sótano y apoyadas sobre su techo (−0,38) para no invadirlo */
+const SH=[6.90,9.70,6.86,9.02];
+function BH(g,x0,x1,z0,z1,y0,y1,m){const [a0,a1,b0,b1]=SH;const X0=Math.max(x0,a0),X1=Math.min(x1,a1),Z0=Math.max(z0,b0),Z1=Math.min(z1,b1);if(X0>=X1||Z0>=Z1){B(g,x0,x1,z0,z1,y0,y1,m,false);return;}
+ if(z0<Z0)B(g,x0,x1,z0,Z0,y0,y1,m,false); if(Z1<z1)B(g,x0,x1,Z1,z1,y0,y1,m,false); if(x0<X0)B(g,x0,X0,Z0,Z1,y0,y1,m,false); if(X1<x1)B(g,X1,x1,Z0,Z1,y0,y1,m,false);}
+BH(base,-20,30,-12,40,-0.40,-0.36,mat.outside);
 B(base,-20,30,-9,-1.6,-0.7,-0.35,mat.street,false);
 B(base,-20,30,-1.6,0,-0.7,-0.3,mat.outside,false);
-B(base,3.0,9.91,0,22.6,-0.7,-0.01,mat.outside,false);B(base,0,3.0,15.2,22.6,-0.7,-0.01,mat.outside,false);
+BH(base,3.0,9.91,0,22.6,-0.38,-0.01,mat.outside);B(base,0,3.0,15.2,22.6,-0.7,-0.01,mat.outside,false);
 
 /* ---------- existing floors ---------- */
 T(base,tConcrete,0.2,3.0,0.2,14.6,-0.36,-0.34);
@@ -2893,8 +2902,9 @@ function addRoom(def){
 /* --- modos de planta --- */
 function setFloor(f){
   floorMode=f;
-  FL.sotano.visible=f==='sotano'; FL.pb.visible=f!=='sotano'; FL.pa.visible=f==='todo'||f==='alta'; FL.ext.visible=f==='todo'||f==='baja';
+  FL.sotano.visible=f==='sotano'||f==='todo'; FL.pb.visible=f!=='sotano'; FL.pa.visible=f==='todo'||f==='alta'; FL.ext.visible=f==='todo'||f==='baja';
   for(const b of document.querySelectorAll('#gFloor button')) b.classList.toggle('on',b.dataset.f===f);
+  if(renderer.xr.isPresenting) for(const k in FL) FL[k].visible=true; /* VR: toda la casa a la vez */
   dirty(); solidsT=0;
 }
 function floorFor(r,v){ if(r.floor==='sotano') return 'sotano'; if(r.floor==='pa') return (floorMode==='alta')?'alta':'todo'; if(r.floor==='pb') return (v&&!v.orbitOnly&&v.p[1]<2.6&&floorMode==='todo')?'todo':'baja'; return (floorMode==='todo'||floorMode==='baja')?floorMode:'todo'; }
@@ -3014,6 +3024,7 @@ function isSolid(o){
   if(m.isMeshBasicMaterial||m.isShaderMaterial||m.isSpriteMaterial) return false;
   if(m.transparent && m.opacity<.5) return false;
   if(o.userData.noCollide) return false;
+  for(let p=o.parent;p;p=p.parent) if(p.userData.vrNoCollide) return false;
   return true;
 }
 function refreshSolids(R=4,into){
@@ -3620,7 +3631,7 @@ function initXR(){
     c.addEventListener('disconnected',()=>{ const hd=c.userData.hand; if(hd&&VR.ctrl[hd]&&VR.ctrl[hd].c===c) delete VR.ctrl[hd]; });
   }
   renderer.xr.addEventListener('sessionstart',()=>{ VR.session=renderer.xr.getSession(); $('panel').classList.add('off');
-    anim=null; if(mode!=='walk') setMode('walk'); VR.place=3; VR.hudTxt=''; dirty(30); });
+    anim=null; if(mode!=='walk') setMode('walk'); vrShowAll(); VR.place=3; VR.hudTxt=''; dirty(30); });
   renderer.xr.addEventListener('sessionend',()=>{ VR.session=null; tpLine.visible=tpRing.visible=false;
     camera.getWorldPosition(_h); _e.setFromQuaternion(camera.getWorldQuaternion(_q),'YXZ');
     walk.x=_h.x; walk.z=_h.z; walk.yaw=_e.y; walk.pitch=0;
@@ -3644,6 +3655,11 @@ function initXR(){
   }).catch(()=>no('VR bloqueado en este marco'));
 }
 
+/* VR: todas las plantas visibles (sótano incluido) y techo del sótano puesto */
+function vrShowAll(){
+  setFloor('todo');
+  const so=ROOMS.find(r=>r.id==='sotano'); if(so){ const c=so.api.controls.find(c=>c.id==='so_ceil'); if(c){ try{ c.fn(true); setBtn('so_ceil',{on:true}); }catch(e){ console.error(e); } } }
+}
 function pad(hd){ const k=VR.ctrl[hd]; return k&&k.src&&k.src.gamepad; }
 function pressed(hd,i){ const g=pad(hd); const now=!!(g&&g.buttons[i]&&g.buttons[i].pressed); const id=hd+i, was=!!VR.prev[id]; VR.prev[id]=now; return now&&!was; }
 function held(hd,i){ const g=pad(hd); return !!(g&&g.buttons[i]&&g.buttons[i].pressed); }
@@ -3709,8 +3725,7 @@ function xrStep(dt){
   if(pressed('left',4)) setNight(!night);
   if(pressed('left',5)) setQuality(QUAL==='baja'?'alta':'baja');
   /* planta y estancia activa */
-  if(walk.feet>2.4 && !FL.pa.visible) setFloor('todo');
-  if(walk.feet>-0.5 && floorMode==='sotano') setFloor('todo');
+  if(!FL.sotano.visible||!FL.pa.visible||!FL.ext.visible) setFloor(floorMode);
   const r=roomAt(walk.x,walk.z,walk.feet)||ROOMS.find(q=>q.id==='ext'); if(r && r!==active){ setActive(r,false); viewLabel=''; }
 }
 function xrFrame(){ drawHud(); }
@@ -3727,7 +3742,7 @@ function start(){
   setActive(E,false); const v=E.api.views.general||Object.values(E.api.views)[0];
   if(v){ camera.position.copy(add3(v.p,E.off)); orbit.target.copy(add3(v.t,E.off)); orbit.update(); viewLabel=v.label||''; }
   hud(); setQuality(QUAL,true); initXR(); renderer.setAnimationLoop(tick);
-  window.__app={rig,setQuality,xrPlace,xrStep,cycleRoom,VR,ED,SIM,applySun,setEdit,select,resolveUnit,pick,measure,serialize,loadLayout,stepWalk,refreshSolids,ROOMS,goView:(id,k)=>goView(ROOMS.find(r=>r.id===id),k),setMode,setFloor,setNight,camera,walk,renderer,scene,setPanel};
+  window.__app={THREE,vrShowAll,rig,setQuality,xrPlace,xrStep,cycleRoom,VR,ED,SIM,applySun,setEdit,select,resolveUnit,pick,measure,serialize,loadLayout,stepWalk,refreshSolids,ROOMS,goView:(id,k)=>goView(ROOMS.find(r=>r.id===id),k),setMode,setFloor,setNight,camera,walk,renderer,scene,setPanel};
   window.__ready=true;
 }
 start();
